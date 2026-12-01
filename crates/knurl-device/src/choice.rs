@@ -29,7 +29,10 @@ pub enum Choice {
 /// `Some(true)` when Windows sees them connected, `Some(false)` when not,
 /// `None` when the status could not be read (tried, as before the check).
 /// `turn` rotates among several candidates; `since_fallback` is the time
-/// since the last try of headphones not seen connected (`None`: never).
+/// since the last try of headphones not seen connected, or since the loop
+/// started (`None`: unknown, no fallback). Headphones Windows reports off
+/// are not tried at start: a try blocks 10-21 s while the radio pages them
+/// (audit of Knurl 2026-11-28, A3).
 pub fn choose(connected: &[Option<bool>], turn: usize, since_fallback: Option<Duration>) -> Choice {
     if connected.is_empty() {
         return Choice::NonePaired;
@@ -44,7 +47,7 @@ pub fn choose(connected: &[Option<bool>], turn: usize, since_fallback: Option<Du
         return Choice::Try(candidates[turn % candidates.len()]);
     }
     let pick = turn % connected.len();
-    if since_fallback.is_none_or(|d| d >= FALLBACK_EVERY) {
+    if since_fallback.is_some_and(|d| d >= FALLBACK_EVERY) {
         Choice::Try(pick)
     } else {
         Choice::Wait(pick)
@@ -72,8 +75,8 @@ mod tests {
         assert_eq!(choose(&[Some(false)], 0, SOON), Choice::Wait(0));
         assert_eq!(
             choose(&[Some(false)], 0, None),
-            Choice::Try(0),
-            "first time"
+            Choice::Wait(0),
+            "not at start: Windows says they are off"
         );
         assert_eq!(
             choose(&[Some(false)], 0, Some(FALLBACK_EVERY)),

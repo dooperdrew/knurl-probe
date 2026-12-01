@@ -159,12 +159,23 @@ impl Client {
     }
 
     /// Queues a request, typically a setting change, and sends it as soon as
-    /// the channel is free. A queued, not yet sent change of the same kind is
-    /// replaced: dragging a slider sends only the latest value.
+    /// the channel is free. The last queued, not yet sent change of the same
+    /// kind is replaced, so dragging a slider sends only the latest value,
+    /// but only when no other setting waits after it: a preset and the
+    /// bands meant for it stay in order (audit of Knurl 2026-11-28, A4:
+    /// "Copy to Custom 1" then a Sony preset wrote the bands to the wrong
+    /// slot).
     pub fn command(&mut self, request: Request, now: u64) -> Vec<ClientEvent> {
         if request.is_setting() {
             let kind = std::mem::discriminant(&request);
-            self.queue.retain(|r| std::mem::discriminant(r) != kind);
+            if let Some(i) = self
+                .queue
+                .iter()
+                .rposition(|r| std::mem::discriminant(r) == kind)
+                && !self.queue.iter().skip(i + 1).any(|r| r.is_setting())
+            {
+                self.queue.remove(i);
+            }
         }
         // The headphones are waiting for an answer: it goes before the rest.
         if matches!(request, Request::AnswerAlert { .. }) {
@@ -540,15 +551,39 @@ mod tests {
             clear_bass: 0,
             bands: [b; 5],
         };
-        // The first goes out at once; the next two wait, and the third
-        // replaces the second.
+        // The first goes out at once; the next ones wait, and a change
+        // replaces the one of its kind right before it.
         c.command(bands(1), 0);
         assert!(c.command(bands(2), 1).is_empty());
-        assert!(c.command(Request::SetEqPreset(0x10), 2).is_empty());
-        assert!(c.command(bands(3), 3).is_empty());
+        assert!(c.command(bands(3), 2).is_empty());
         assert_eq!(
             c.queue.iter().copied().collect::<Vec<_>>(),
-            vec![Request::SetEqPreset(0x10), bands(3), Request::Equalizer]
+            vec![bands(3), Request::Equalizer]
+        );
+    }
+
+    /// Audit of Knurl 2026-11-28, A4: "Copy to Custom 1" (preset, then its
+    /// bands) followed at once by a Sony preset must not drop the first
+    /// preset, or the bands land on the slot that was active before.
+    #[test]
+    fn a_preset_and_its_bands_stay_in_order() {
+        let mut c = idle_xm3_client();
+        let bands = Request::SetEqBands {
+            clear_bass: 0,
+            bands: [4; 5],
+        };
+        c.command(bands, 0); // goes out, keeps the channel busy
+        assert!(c.command(Request::SetEqPreset(0xA1), 1).is_empty());
+        assert!(c.command(bands, 2).is_empty());
+        assert!(c.command(Request::SetEqPreset(0x10), 3).is_empty());
+        assert_eq!(
+            c.queue.iter().copied().collect::<Vec<_>>(),
+            vec![
+                Request::SetEqPreset(0xA1),
+                bands,
+                Request::SetEqPreset(0x10),
+                Request::Equalizer
+            ]
         );
     }
 

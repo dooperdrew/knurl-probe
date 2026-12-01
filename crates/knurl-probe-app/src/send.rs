@@ -34,6 +34,12 @@ pub fn relay_config() -> Result<RelayConfig, String> {
     serde_json::from_str(RELAY_JSON).map_err(|e| format!("relay.json: {e}"))
 }
 
+/// The address a report is posted to: the relay's base URL (bedrock rule
+/// reports-endpoint-base-url, as Knurl's config) plus `/v1/report`.
+pub fn report_url(endpoint: &str) -> String {
+    format!("{}/v1/report", endpoint.trim_end_matches('/'))
+}
+
 /// The probe's name in the envelope: the relay labels the issue
 /// `probe:knurl-probe`.
 pub const PROBE: &str = "knurl-probe";
@@ -234,7 +240,7 @@ pub fn send(
             );
         }
     };
-    match transport.post(&config.endpoint, &config.key, &body) {
+    match transport.post(&report_url(&config.endpoint), &config.key, &body) {
         Ok((status, answer)) => interpret(status, &answer),
         Err(reason) => Outcome::NotSent(t!(
             "the server could not be reached: {reason}",
@@ -344,12 +350,9 @@ mod tests {
     #[test]
     fn the_committed_relay_settings_are_read() {
         let c = relay_config().expect("relay.json");
-        assert_eq!(
-            c.endpoint,
-            "https://bedrock-relay.dooperdrew.workers.dev/v1/report"
-        );
+        assert_eq!(c.endpoint, "https://bedrock-relay.dooperdrew.workers.dev");
         assert!(c.key.starts_with("pk_knurlprobe_app_"));
-        let t = target(&c.endpoint).expect("target");
+        let t = target(&report_url(&c.endpoint)).expect("target");
         assert_eq!(
             (t.host.as_str(), t.port, t.path.as_str(), t.secure),
             (
@@ -522,7 +525,7 @@ mod tests {
         );
         let posted = fake.posted.borrow();
         assert_eq!(posted.len(), 1);
-        assert_eq!(posted[0].0, config.endpoint);
+        assert_eq!(posted[0].0, report_url(&config.endpoint));
         assert_eq!(posted[0].1, config.key);
         assert_eq!(posted[0].2, request_body(&r, "0.1.0").expect("body"));
     }

@@ -177,7 +177,9 @@ fn run(tx: &Sender<DeviceEvent>, commands: &Receiver<Request>, stop: &AtomicBool
     // With more than one supported pair paired (an XM3 and an XM4), each try
     // takes the next one, so a pair that is off does not hide the other.
     let mut turn: usize = 0;
-    let mut last_fallback: Option<Instant> = None;
+    // The fallback clock starts with the loop: headphones Windows reports
+    // off are first tried after FALLBACK_EVERY, not at start (A3).
+    let mut last_fallback: Option<Instant> = Some(Instant::now());
     // The pair last reported as waiting, so the UI hears it once, not every
     // few seconds.
     let mut waiting: Option<String> = None;
@@ -367,12 +369,12 @@ fn session(
 /// True when bytes from the headphones decoded into something: a reply or
 /// notification changed the state, or a frame was acknowledged back. Bytes
 /// that only completed part of a frame, or failed to decode, are not an
-/// answer yet.
+/// answer yet; one bad frame among good ones does not hide the good ones
+/// (audit of Knurl 2026-11-28, M14).
 fn answered(events: &[ClientEvent]) -> bool {
-    !events.is_empty()
-        && !events
-            .iter()
-            .any(|e| matches!(e, ClientEvent::ProtocolError(_)))
+    events
+        .iter()
+        .any(|e| !matches!(e, ClientEvent::ProtocolError(_)))
 }
 
 fn read_loop(socket: &RfcommSocket, out: &Sender<Incoming>) {
@@ -536,6 +538,13 @@ mod tests {
         assert!(answered(&[ClientEvent::StateChanged]));
         assert!(answered(&[ClientEvent::Send(vec![0x3e])]), "an ACK back");
         assert!(!answered(&[ClientEvent::ProtocolError("bad".into())]));
+        assert!(
+            answered(&[
+                ClientEvent::ProtocolError("bad".into()),
+                ClientEvent::StateChanged
+            ]),
+            "a good frame after a bad one"
+        );
     }
 
     #[test]
